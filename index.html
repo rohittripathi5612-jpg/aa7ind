@@ -1,5 +1,5 @@
-<!-- Ask HR home page: heading, tagline and a "page is live" card. -->
 <!doctype html>
+<!-- Ask HR home page: employee types a question, page asks /api/ask and shows the answer. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -10,14 +10,58 @@
     main { max-width: 640px; margin: 0 auto; padding: 48px 16px; }
     h1 { color: #1e3a8a; font-size: 2.25rem; margin: 0 0 8px; }
     .tagline { color: #4b5563; margin: 0 0 32px; }
-    .card { background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 1px 3px rgba(0,0,0,.08); border-left: 4px solid #1e3a8a; font-size: 1.1rem; }
+    .card { background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 1px 3px rgba(0,0,0,.08); border-left: 4px solid #1e3a8a; font-size: 1.05rem; margin-top: 16px; white-space: pre-wrap; }
+    .card.error { border-left-color: #b91c1c; color: #7f1d1d; }
+    form { display: flex; flex-direction: column; gap: 12px; }
+    textarea { font: inherit; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; min-height: 90px; resize: vertical; box-sizing: border-box; width: 100%; }
+    button { align-self: flex-start; font: inherit; font-weight: 600; color: #fff; background: #1e3a8a; border: 0; border-radius: 8px; padding: 10px 24px; cursor: pointer; }
+    button:disabled { opacity: .6; cursor: wait; }
+    [hidden] { display: none; }
   </style>
 </head>
 <body>
   <main>
     <h1>Ask HR</h1>
     <p class="tagline">Meridian Technologies · leave and work-from-home questions</p>
-    <div class="card">Hello! This page is live on the internet.</div>
+    <form id="ask-form">
+      <label for="question">Your question</label>
+      <textarea id="question" placeholder="e.g. How many days can I work from home each week?" required></textarea>
+      <button id="ask-btn" type="submit">Ask</button>
+    </form>
+    <div id="result" class="card" hidden></div>
   </main>
+  <script>
+    const form = document.getElementById("ask-form");
+    const btn = document.getElementById("ask-btn");
+    const result = document.getElementById("result");
+
+    function show(text, isError) {
+      result.textContent = text;
+      result.classList.toggle("error", !!isError);
+      result.hidden = false;
+    }
+
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const question = document.getElementById("question").value.trim();
+      if (!question) return;
+      btn.disabled = true;
+      show("Thinking…");
+      try {
+        const r = await fetch("/api/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ question }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok || !data.answer) throw new Error(data.error);
+        show(data.answer);
+      } catch (err) {
+        show("Sorry, something went wrong. Please try again in a moment." + (err.message ? "\n(" + err.message + ")" : ""), true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
 </body>
 </html>
