@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Ask HR home page: employee types a question, page asks /api/ask and shows the answer. -->
+<!-- Ask HR chat page: employee chats about leave and WFH; each answer shows model, tokens, rupee cost and time. -->
 <html lang="en">
 <head>
   <meta charset="utf-8">
@@ -7,59 +7,92 @@
   <title>Ask HR</title>
   <style>
     body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f4f6fa; color: #1f2937; }
-    main { max-width: 640px; margin: 0 auto; padding: 48px 16px; }
+    main { max-width: 680px; margin: 0 auto; padding: 40px 16px; }
     h1 { color: #1e3a8a; font-size: 2.25rem; margin: 0 0 8px; }
-    .tagline { color: #4b5563; margin: 0 0 32px; }
-    .card { background: #fff; border-radius: 12px; padding: 24px; box-shadow: 0 1px 3px rgba(0,0,0,.08); border-left: 4px solid #1e3a8a; font-size: 1.05rem; margin-top: 16px; white-space: pre-wrap; }
-    .card.error { border-left-color: #b91c1c; color: #7f1d1d; }
-    form { display: flex; flex-direction: column; gap: 12px; }
-    textarea { font: inherit; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; min-height: 90px; resize: vertical; box-sizing: border-box; width: 100%; }
-    button { align-self: flex-start; font: inherit; font-weight: 600; color: #fff; background: #1e3a8a; border: 0; border-radius: 8px; padding: 10px 24px; cursor: pointer; }
+    .tagline { color: #4b5563; margin: 0 0 24px; }
+    #chat { display: flex; flex-direction: column; gap: 12px; margin-bottom: 16px; }
+    .msg { border-radius: 12px; padding: 14px 18px; white-space: pre-wrap; line-height: 1.5; overflow-wrap: anywhere; }
+    .user { align-self: flex-end; max-width: 85%; background: #1e3a8a; color: #fff; }
+    .bot { background: #fff; box-shadow: 0 1px 3px rgba(0,0,0,.08); border-left: 4px solid #1e3a8a; }
+    .bot.error { border-left-color: #b91c1c; color: #7f1d1d; }
+    .meter { margin-top: 10px; font-size: .8rem; color: #6b7280; font-variant-numeric: tabular-nums; }
+    form { display: flex; flex-direction: column; gap: 10px; }
+    textarea { font: inherit; padding: 12px; border: 1px solid #cbd5e1; border-radius: 8px; min-height: 70px; resize: vertical; box-sizing: border-box; width: 100%; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .hint { font-size: .8rem; color: #6b7280; }
+    button { font: inherit; font-weight: 600; color: #fff; background: #1e3a8a; border: 0; border-radius: 8px; padding: 10px 24px; cursor: pointer; }
     button:disabled { opacity: .6; cursor: wait; }
-    [hidden] { display: none; }
   </style>
 </head>
 <body>
   <main>
     <h1>Ask HR</h1>
     <p class="tagline">Meridian Technologies · leave and work-from-home questions</p>
+    <div id="chat"></div>
     <form id="ask-form">
       <label for="question">Your question</label>
       <textarea id="question" placeholder="e.g. How many days can I work from home each week?" required></textarea>
-      <button id="ask-btn" type="submit">Ask</button>
+      <div class="row">
+        <span class="hint">Enter to send · Shift+Enter for a new line</span>
+        <button id="ask-btn" type="submit">Ask</button>
+      </div>
     </form>
-    <div id="result" class="card" hidden></div>
   </main>
   <script>
     const form = document.getElementById("ask-form");
+    const box = document.getElementById("question");
     const btn = document.getElementById("ask-btn");
-    const result = document.getElementById("result");
+    const chat = document.getElementById("chat");
+    const history = []; // [{role:"user"|"model", text}] sent with each question
 
-    function show(text, isError) {
-      result.textContent = text;
-      result.classList.toggle("error", !!isError);
-      result.hidden = false;
+    function bubble(cls, text) {
+      const el = document.createElement("div");
+      el.className = "msg " + cls;
+      el.textContent = text;
+      chat.appendChild(el);
+      el.scrollIntoView({ behavior: "smooth", block: "end" });
+      return el;
     }
+
+    // model · tokens in (cached) · tokens out · ₹ cost · seconds
+    function meterText(d, secs) {
+      const n = (x) => x.toLocaleString("en-IN");
+      return `${d.model} · ${n(d.tokensIn)} in (${n(d.tokensCached)} cached) · ${n(d.tokensOut)} out · ₹${d.inr.toFixed(3)} · ${secs.toFixed(1)} s`;
+    }
+
+    box.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); form.requestSubmit(); }
+    });
 
     form.addEventListener("submit", async (e) => {
       e.preventDefault();
-      const question = document.getElementById("question").value.trim();
-      if (!question) return;
+      const question = box.value.trim();
+      if (!question || btn.disabled) return;
+      box.value = "";
       btn.disabled = true;
-      show("Thinking…");
+      bubble("user", question);
+      const reply = bubble("bot", "Thinking…");
+      const start = performance.now();
       try {
         const r = await fetch("/api/ask", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ question }),
+          body: JSON.stringify({ question, history }),
         });
-        const data = await r.json().catch(() => ({}));
-        if (!r.ok || !data.answer) throw new Error(data.error);
-        show(data.answer);
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || !d.answer) throw new Error(d.error);
+        reply.textContent = d.answer;
+        const meter = document.createElement("div");
+        meter.className = "meter";
+        meter.textContent = meterText(d, (performance.now() - start) / 1000);
+        reply.appendChild(meter);
+        history.push({ role: "user", text: question }, { role: "model", text: d.answer });
       } catch (err) {
-        show("Sorry, something went wrong. Please try again in a moment." + (err.message ? "\n(" + err.message + ")" : ""), true);
+        reply.classList.add("error");
+        reply.textContent = "Sorry, something went wrong. Please try again in a moment." + (err.message ? "\n(" + err.message + ")" : "");
       } finally {
         btn.disabled = false;
+        box.focus();
       }
     });
   </script>
